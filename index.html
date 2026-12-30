@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Downbeat run player</title>
+<meta name="claude:search" content="A workout log and running music planner. Pick or edit a workout and it builds a playlist whose tempo matches the step rate, then try a simulated run where rising heart rate brings in calmer songs. It also keeps a run log, imports Garmin TCX files and holds a song library with tap tempo. Brick-red running-track look with white lane lines; similar to a running tracker crossed with a BPM playlist maker.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="#plan">Downbeat</a>
+  <nav aria-label="Main">
+    <a href="#plan">Plan</a><a href="#run">Run</a><a href="#log">Log</a><a href="#music">Music</a><a href="#you">You</a>
+  </nav>
+</header>
+<main id="view" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
