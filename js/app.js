@@ -1,5 +1,6 @@
 import * as E from './engine.js';
 import { songs as demoSongs } from './data.js';
+import * as Sp from './spotify.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -10,7 +11,7 @@ const KM = 1000, MI = 1609.344;
 const KEY = 'downbeat1';
 const defaults = {
   unit: 'mi', maxHr: 194, model: { easyPace: 354, easyCadence: 164, slope: 7 },
-  songs: demoSongs, runs: null, plan: null, seed: 1, avoid: [], cut: true, auto: true, draft: {},
+  songs: demoSongs, runs: null, plan: null, seed: 1, avoid: [], cut: true, auto: true, draft: {}, noBeat: [],
 };
 let S;
 try { S = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { S = { ...defaults }; }
@@ -65,6 +66,7 @@ const screens = {
     </div></section>
     <section class="band"><div class="in two">
       <div><div class="row between"><h2>Playlist</h2><div class="row"><button class="plain" data-do="shuffle">Mix it up</button><button class="plain" data-do="copy">Copy list</button></div></div>
+        ${Sp.connected() && S.songs.some(s => s.uri) ? '<div class="row" style="margin:10px 0"><button class="solid" data-do="tospotify">Save to Spotify</button><small class="soft" id="splink">Spotify plays whole songs, so the saved list can drift from your steps on intervals.</small></div>' : ''}
         <ol class="songs">${pl.map(p => `<li><span class="num">${beat(p)}</span><span><b>${esc(p.song.title)}</b><small class="soft">${esc(p.song.artist)}, from ${mmss(p.start)} for ${mmss(p.sec)}${p.times === 2 ? `. ${p.song.bpm} beats, two steps each` : ''}${p.fits ? '' : `. ${Math.round(p.err * 100)}% off`}</small></span><button class="plain" data-do="ban" data-id="${esc(p.song.id)}" aria-label="Not ${esc(p.song.title)}">Not this</button></li>`).join('')}</ol>
         ${S.avoid.length ? `<button class="plain" data-do="unban">Bring back ${S.avoid.length} skipped ${S.avoid.length > 1 ? 'songs' : 'song'}</button>` : ''}
         ${S.songs.some(s => s.demo) ? '<small class="soft">The starter songs are made up. Add real ones under Music.</small>' : ''}</div>
@@ -123,7 +125,9 @@ const screens = {
       <button type="button" data-do="tap">Tap the beat</button><button class="go">Add song</button></form>
       <p><small>Don't know the beat? Play the song and press Tap the beat in time with it, at least four times.</small></p></div></section>
     <section class="band"><div class="in"><div class="row between"><label class="f" style="flex:1 1 220px;max-width:360px">Find a song<input id="find" type="search"></label>${S.songs.some(s => s.demo) ? '<button data-do="nodemo">Remove the made-up songs</button>' : '<button data-do="demo">Add the made-up songs</button>'}</div>
-      <ul class="songs" id="lib" style="margin-top:16px"></ul></div></section>`;
+      <ul class="songs" id="lib" style="margin-top:16px"></ul>
+      ${S.noBeat.length ? `<details style="margin-top:20px"><summary>${S.noBeat.length} songs still need a beat</summary><ul class="songs">${S.noBeat.map(s => `<li><span></span><span><b>${esc(s.title)}</b><small class="soft">${esc(s.artist)}</small></span><button class="plain" data-do="setbeat" data-id="${esc(s.id)}">Set beat</button></li>`).join('')}</ul></details>` : ''}</div></section>
+    <section class="band alt"><div class="in stack"><h2>Spotify</h2>${spotifyBox()}</div></section>`;
   },
 
   you() {
@@ -139,6 +143,14 @@ const screens = {
       <button class="plain" data-do="reset">Start over with sample data</button></div></section>`;
   },
 };
+
+function spotifyBox() {
+  if (self !== top || !location.protocol.startsWith('http')) return '<p>Spotify can only connect from the app’s own web address, not from this preview.</p>';
+  if (Sp.connected()) return `<p id="spmsg">Connected. Bring in your newest 500 liked songs and look up their beats.</p><div class="row"><button class="solid" data-do="spimport">Get my liked songs</button><button class="plain" data-do="spoff">Disconnect</button></div>`;
+  return `<p>In your Spotify app's settings, add this exact redirect address: <b style="overflow-wrap:anywhere">${esc(Sp.redirectUri())}</b> <button class="plain" data-do="copyuri">Copy</button></p>
+    <form id="spform" class="form"><label class="f">Client ID<input id="sp-id" name="client" value="${esc(Sp.clientId())}" autocomplete="off" required></label><button class="solid">Connect Spotify</button></form>
+    <p><small class="soft">Never paste the client secret here. This app doesn't need it.</small></p>`;
+}
 
 function libList() {
   const q = ($('#find')?.value || '').toLowerCase();
@@ -317,11 +329,36 @@ const acts = {
     toast('Pace and steps updated from your run.', () => { S.model = old; redraw(); });
   },
   reset: () => { const old = S; S = { ...defaults, avoid: [], draft: {} }; S.plan = { id: 'easy', ...E.presets(S.model.easyPace).easy }; S.runs = sampleRuns(); redraw(); toast('Back to the sample data.', () => { S = old; redraw(); }); },
+  copyuri: async () => { try { await navigator.clipboard.writeText(Sp.redirectUri()); toast('Address copied.'); } catch { toast('This browser blocked copying.'); } },
+  spoff: () => { Sp.disconnect(); redraw(); toast('Spotify disconnected from this browser.'); },
+  spimport: async b => {
+    const say = t => { const e = $('#spmsg'); if (e) e.textContent = t; };
+    b.disabled = true;
+    try {
+      const got = await Sp.savedSongs(500, n => say(`Reading your liked songs: ${n}`));
+      const known = new Set(S.songs.filter(s => s.uri).map(s => s.id)), fresh = got.filter(s => !known.has(s.id));
+      const { withBeat, without } = await Sp.addTempo(fresh, n => say(`Looking up beats: ${n} of ${fresh.length}`));
+      const old = S.songs.filter(s => !s.demo);
+      S.songs = old.length + withBeat.length ? [...old, ...withBeat] : S.songs;
+      S.noBeat = without; S.avoid = []; redraw();
+      toast(`Added ${withBeat.length} songs. ${without.length ? `${without.length} have no beat on file.` : ''}`);
+    } catch (e) { redraw(); say(e.message === 'Failed to fetch' ? 'Could not reach the service. Check your connection and try again.' : e.message); }
+  },
+  setbeat: b => { const s = S.noBeat.find(x => x.id === b.dataset.id); S.draft.song = { title: s.title, artist: s.artist, len: mmss(s.sec), energy: 3, from: s.id }; taps = []; redraw(); scrollTo(0, 0); $('#m-bpm').focus(); },
+  tospotify: async b => {
+    const list = playlist({ cut: false }).filter(p => p.song.uri);
+    if (!list.length) return toast('None of these songs came from Spotify.');
+    b.disabled = true;
+    try {
+      const url = await Sp.savePlaylist(`${S.plan.name}, ${Math.round(E.totalSec(S.plan.steps) / 60)} min`, list.map(p => p.song.uri));
+      if ($('#splink')) $('#splink').innerHTML = `Saved ${list.length} songs. <a href="${esc(/^https:/.test(url) ? url : '')}" target="_blank" rel="noopener" style="color:var(--link)">Open it in Spotify</a>`;
+    } catch (e) { b.disabled = false; toast(e.message); }
+  },
   undo: () => { const u = undo; $('#toast').innerHTML = ''; u?.(); },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) acts[b.dataset.do](b); });
 
-const keepDraft = f => { S.draft[f.dataset.draft] = Object.fromEntries(new FormData(f)); save(); };
+const keepDraft = f => { const k = f.dataset.draft; S.draft[k] = { ...Object.fromEntries(new FormData(f)), from: S.draft[k]?.from }; save(); };
 document.addEventListener('input', e => {
   if (e.target.id === 'find') libList();
   if (e.target.id === 'effort' && R) { R.effort = e.target.value / 100; paintRun(); }
@@ -356,11 +393,14 @@ document.addEventListener('change', async e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
+  if (f.id === 'spform') return Sp.signIn(d.client.trim());
   if (f.id === 'addsong') {
     const bpm = +d.bpm, sec = d.len ? parseClock(d.len) : 210;
     if (!(bpm >= 40 && bpm <= 220)) return toast('Beats a minute should be between 40 and 220.');
     if (!(sec >= 30 && sec <= 3600)) return toast('Write the length like 3:30.');
-    S.songs = [...S.songs, { id: `u${Date.now()}`, title: d.title.trim(), artist: d.artist.trim(), bpm, sec, energy: +d.energy }];
+    const from = S.noBeat.find(s => s.id === S.draft.song?.from);
+    S.noBeat = S.noBeat.filter(s => s !== from);
+    S.songs = [...S.songs, { id: from?.id || `u${Date.now()}`, uri: from?.uri, title: d.title.trim(), artist: d.artist.trim(), bpm, sec, energy: +d.energy }];
     S.draft.song = {}; taps = []; redraw(); toast('Song added.');
   }
   if (f.id === 'addrun') {
@@ -384,3 +424,4 @@ const hot = window.claude?.hot;
 hot?.snapshot(() => (R ? { R } : null));
 const boot = d => { if (d?.R) { R = d.R; timer = setInterval(tick, 250); } show(); };
 hot?.ready ? hot.ready(boot) : boot(hot?.data);
+Sp.finishSignIn().then(ok => { if (ok) { go('music'); toast('Spotify connected.'); } }).catch(e => { go('music'); toast(e.message); });
