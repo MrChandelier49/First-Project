@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import { songs as demoSongs } from './data.js';
 import * as Sp from './spotify.js';
+import * as N from './notes.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -11,7 +12,7 @@ const KM = 1000, MI = 1609.344;
 const KEY = 'downbeat1';
 const defaults = {
   unit: 'mi', maxHr: 194, model: { easyPace: 354, easyCadence: 164, slope: 7 },
-  songs: demoSongs, runs: null, plan: null, seed: 1, avoid: [], cut: true, auto: true, draft: {}, noBeat: [],
+  songs: demoSongs, runs: null, plan: null, seed: 1, avoid: [], cut: true, auto: true, draft: {}, noBeat: [], playlists: [],
 };
 let S;
 try { S = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { S = { ...defaults }; }
@@ -104,6 +105,9 @@ const screens = {
       <p class="soft" style="margin:8px 0 16px"><small>On the Garmin Connect website, open a run, choose the gear icon, then Export to TCX. Pick that file here. It stays in this browser.</small></p>
       ${[...S.runs].sort((a, b) => b.date - a.date).map(r => `<details class="run" data-run="${esc(r.id)}"><summary><span><b>${esc(r.name)}</b><br><small class="soft">${day(r.date)}${r.sample ? ', sample' : ''}</small></span><span class="row" style="gap:20px"><span><span class="num">${r.dist ? dist(r.dist) : '–'}</span> ${S.unit}</span><span class="num">${mmss(r.sec)}</span></span></summary><div class="body"></div></details>`).join('') || '<p>No workouts yet. Try a run, import one, or add one below.</p>'}
     </div></section>
+    <section class="band"><div class="in stack"><h2>Obsidian</h2><p>Save your workouts, weeks, plans, playlists and own songs as linked notes. They go in a folder called Downbeat inside your vault. Press it again any time to update them.</p>
+      ${window.showDirectoryPicker && self === top ? '<button class="solid" data-do="vault">Save to Obsidian</button>' : self === top ? '<button class="solid" data-do="onefile">Download as one note</button><p class="soft"><small>To write straight into your vault, open this page in Chrome or Edge on your computer.</small></p>' : '<p>This works from the app’s own web address, not from this preview.</p>'}
+      <p class="soft" id="vmsg"></p></div></section>
     <section class="band alt"><div class="in stack"><h2>Add a workout by hand</h2><form id="addrun" class="form" data-draft="log">
       <label class="f">What was it<input id="l-name" name="name" value="${esc(d.name)}" placeholder="Morning run" required></label>
       <label class="f">Date<input id="l-date" name="date" type="date" value="${esc(d.date)}"></label>
@@ -195,7 +199,7 @@ function nextSong(eased) {
   R.cur = R.queue.shift(); R.tip = null;
   if (!R.cur) return;
   R.played.push(R.cur.song.id);
-  R.songs.push({ title: R.cur.song.title, beat: beat(R.cur), at: R.t, eased: !!eased });
+  R.songs.push({ title: R.cur.song.title, beat: beat(R.cur), at: R.t, eased: !!eased, sp: !!R.cur.song.uri });
 }
 function advance() {
   const s = E.stepAt(S.plan.steps, R.t);
@@ -328,9 +332,30 @@ const acts = {
     S.plan = { id: 'easy', ...E.presets(S.model.easyPace).easy }; save(); go('you');
     toast('Pace and steps updated from your run.', () => { S.model = old; redraw(); });
   },
-  reset: () => { const old = S; S = { ...defaults, avoid: [], draft: {} }; S.plan = { id: 'easy', ...E.presets(S.model.easyPace).easy }; S.runs = sampleRuns(); redraw(); toast('Back to the sample data.', () => { S = old; redraw(); }); },
+  reset: () => { const old = S; S = { ...defaults, avoid: [], draft: {}, playlists: [] }; S.plan = { id: 'easy', ...E.presets(S.model.easyPace).easy }; S.runs = sampleRuns(); redraw(); toast('Back to the sample data.', () => { S = old; redraw(); }); },
   copyuri: async () => { try { await navigator.clipboard.writeText(Sp.redirectUri()); toast('Address copied.'); } catch { toast('This browser blocked copying.'); } },
-  spoff: () => { Sp.disconnect(); redraw(); toast('Spotify disconnected from this browser.'); },
+  spoff: () => { // Spotify requires its data to go when someone disconnects
+    const names = new Set(S.songs.filter(s => s.uri).map(s => s.title));
+    S.runs.forEach(r => r.songs?.forEach(x => { if (x.sp || names.has(x.title)) { x.title = 'A Spotify song'; x.sp = true; } }));
+    S.songs = S.songs.filter(s => !s.uri); S.noBeat = []; S.avoid = []; if (!S.songs.length) S.songs = demoSongs;
+    Sp.disconnect(); redraw(); toast('Spotify disconnected, and its songs were removed.');
+  },
+  vault: async b => {
+    const say = t => { const e = $('#vmsg'); if (e) e.textContent = t; };
+    let root; try { root = await showDirectoryPicker({ id: 'vault', mode: 'readwrite' }); } catch (e) { return say(e.name === 'AbortError' ? 'Nothing was saved.' : 'The browser would not open that folder.'); }
+    b.disabled = true;
+    try {
+      const isVault = await root.getDirectoryHandle('.obsidian').then(() => true, () => false);
+      if (!isVault) return say(`“${root.name}” is not an Obsidian vault. Pick the vault's main folder, the one that holds your Index note.`);
+      say('Saving…');
+      const { written, skipped } = await N.writeNotes(root, N.buildNotes(S));
+      say(`Saved ${written} notes. In Obsidian, open “${N.HOME}”.${skipped.length ? ` Left ${skipped.length} alone because they were not made by this app.` : ''}`);
+    } catch { say('The notes could not all be saved. Check that the browser is allowed to edit that folder, then try again.'); } finally { b.disabled = false; }
+  },
+  onefile: () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([N.buildNotes(S).reverse().map(n => n.head.replace(/^---[\s\S]*?---\n+/, '') + n.body.replace(/%%.*%%\n?/g, '').replace(/\[\[(.*?)\]\]/g, '$1')).join('\n')], { type: 'text/markdown' }));
+    a.download = `${N.HOME}.md`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
   spimport: async b => {
     const say = t => { const e = $('#spmsg'); if (e) e.textContent = t; };
     b.disabled = true;
@@ -351,6 +376,7 @@ const acts = {
     b.disabled = true;
     try {
       const url = await Sp.savePlaylist(`${S.plan.name}, ${Math.round(E.totalSec(S.plan.steps) / 60)} min`, list.map(p => p.song.uri));
+      S.playlists.push({ name: S.plan.name, url, date: Date.now(), count: list.length }); save();
       if ($('#splink')) $('#splink').innerHTML = `Saved ${list.length} songs. <a href="${esc(/^https:/.test(url) ? url : '')}" target="_blank" rel="noopener" style="color:var(--link)">Open it in Spotify</a>`;
     } catch (e) { b.disabled = false; toast(e.message); }
   },

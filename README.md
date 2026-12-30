@@ -13,6 +13,7 @@ This first version is a web page with made-up songs and a pretend runner. Spotif
 - **Log:** save workouts, add them by hand, or import a TCX file exported from Garmin Connect.
 - **Music:** add your own songs, with a tap-the-beat button for tempo.
 - **Spotify:** sign in, bring in your liked songs, and save a workout playlist to your account. Song tempo comes from [ReccoBeats](https://reccobeats.com/docs/documentation/terms-of-service), a free outside service.
+- **Obsidian:** save workouts, weeks, plans, playlist links and your own songs as linked notes, in Chrome or Edge on a computer. Songs from Spotify are left out, because [its terms](https://developer.spotify.com/terms) don't allow lasting copies.
 - **You:** set your easy pace, step rate and highest heart rate, or learn pace and steps from an imported run.
 
 Everything is saved in the browser you use.
