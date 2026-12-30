@@ -1,5 +1,7 @@
 # Downbeat (working name)
 
+Open the app: https://mrchandelier49.github.io/First-Project/
+
 A workout log that builds playlists to match your running pace, and brings in calmer songs when your heart rate runs high.
 
 This first version is a web page with made-up songs and a pretend runner. Spotify can be connected from the app's own web address. Garmin and Apple are not connected.
